@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SectorScope — Sector Rotation</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg: #0b0c0f; --surface: #13141a; --surface2: #1a1c24;
+  --border: #252830; --border2: #2e3140;
+  --text: #e8eaf0; --muted: #6b7080;
+  --accent: #4f7cff; --accent2: #7c5cff;
+  --green: #22c55e; --red: #ef4444; --yellow: #eab308; --orange: #f97316;
+}
+body { font-family: "Syne", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; overflow-x: hidden; }
+
+/* HEADER */
+.header { padding: 14px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; background: var(--surface); position: sticky; top: 0; z-index: 50; }
+.logo { font-size: 17px; font-weight: 800; letter-spacing: -0.5px; background: linear-gradient(135deg, #4f7cff, #7c5cff); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.header-sub { font-family: "DM Mono", monospace; font-size: 10px; color: var(--muted); margin-top: 1px; }
+.status { display: flex; align-items: center; gap: 6px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); animation: pulse 2s infinite; }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+.status-txt { font-family: "DM Mono", monospace; font-size: 10px; color: var(--muted); }
+
+/* BREADCRUMB */
+.breadcrumb { padding: 8px 20px; background: var(--surface); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 8px; font-family: "DM Mono", monospace; font-size: 11px; color: var(--muted); }
+.breadcrumb span { color: var(--accent); cursor: pointer; }
+.breadcrumb span:hover { text-decoration: underline; }
+.bc-sep { color: var(--border2); }
+
+/* TABS */
+.tabs { display: flex; gap: 0; border-bottom: 1px solid var(--border); background: var(--surface); padding: 0 20px; }
+.tab { padding: 11px 20px; font-size: 12px; font-weight: 700; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; letter-spacing: 0.05em; transition: all 0.2s; }
+.tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+.tab:hover:not(.active) { color: var(--text); }
+.tab.disabled { opacity: 0.3; cursor: not-allowed; }
+
+/* MAIN LAYOUT */
+.main { display: grid; grid-template-columns: 240px 1fr; height: calc(100vh - 110px); }
+
+/* SIDEBAR */
+.sidebar { background: var(--surface); border-right: 1px solid var(--border); display: flex; flex-direction: column; overflow: hidden; }
+.sidebar-head { padding: 12px; border-bottom: 1px solid var(--border); }
+.search-box { width: 100%; background: var(--surface2); border: 1px solid var(--border2); border-radius: 7px; padding: 7px 11px; color: var(--text); font-family: "DM Mono", monospace; font-size: 11px; outline: none; transition: border-color 0.2s; }
+.search-box:focus { border-color: var(--accent); }
+.search-box::placeholder { color: var(--muted); }
+
+/* Zone filter */
+.zone-filters { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
+.zf { padding: 3px 8px; border-radius: 4px; font-size: 10px; font-weight: 700; cursor: pointer; border: 1px solid transparent; font-family: "DM Mono", monospace; transition: all 0.15s; opacity: 0.5; }
+.zf.active { opacity: 1; }
+.zf.all { border-color: var(--border2); color: var(--text); }
+.zf.all.active { background: var(--surface2); border-color: var(--accent); color: var(--accent); }
+.zf.leading { border-color: var(--green); color: var(--green); }
+.zf.leading.active { background: rgba(34,197,94,0.1); }
+.zf.improving { border-color: var(--accent); color: var(--accent); }
+.zf.improving.active { background: rgba(79,124,255,0.1); }
+.zf.weakening { border-color: var(--yellow); color: var(--yellow); }
+.zf.weakening.active { background: rgba(234,179,8,0.1); }
+.zf.lagging { border-color: var(--red); color: var(--red); }
+.zf.lagging.active { background: rgba(239,68,68,0.1); }
+
+.sidebar-list { flex: 1; overflow-y: auto; padding: 8px; }
+.sidebar-list::-webkit-scrollbar { width: 3px; }
+.sidebar-list::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+.item { display: flex; align-items: center; gap: 8px; padding: 7px 9px; border-radius: 7px; cursor: pointer; transition: background 0.15s; border: 1px solid transparent; margin-bottom: 2px; }
+.item:hover { background: var(--surface2); }
+.item.selected { background: rgba(79,124,255,0.08); border-color: rgba(79,124,255,0.25); }
+.item.drill { cursor: pointer; }
+.item.drill:hover { background: rgba(79,124,255,0.06); }
+.item-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.item-name { font-size: 11px; font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item-badge { font-family: "DM Mono", monospace; font-size: 9px; padding: 2px 5px; border-radius: 3px; font-weight: 600; flex-shrink: 0; }
+.b-leading { background: rgba(34,197,94,0.15); color: var(--green); }
+.b-improving { background: rgba(79,124,255,0.15); color: var(--accent); }
+.b-weakening { background: rgba(234,179,8,0.15); color: var(--yellow); }
+.b-lagging { background: rgba(239,68,68,0.15); color: var(--red); }
+.item-arrow { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+
+.sidebar-foot { padding: 10px; border-top: 1px solid var(--border); }
+.refresh-btn { width: 100%; padding: 9px; background: linear-gradient(135deg, var(--accent), var(--accent2)); border: none; border-radius: 7px; color: white; font-family: "Syne", sans-serif; font-size: 12px; font-weight: 700; cursor: pointer; transition: opacity 0.2s; }
+.refresh-btn:hover { opacity: 0.85; }
+.refresh-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.last-upd { font-family: "DM Mono", monospace; font-size: 10px; color: var(--muted); text-align: center; margin-top: 6px; }
+
+/* CHART AREA */
+.chart-area { display: flex; flex-direction: column; overflow: hidden; }
+.chart-controls { padding: 12px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.chart-title-wrap .ct { font-size: 15px; font-weight: 700; }
+.chart-title-wrap .cs { font-family: "DM Mono", monospace; font-size: 10px; color: var(--muted); margin-top: 2px; }
+.ctrl-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.ctrl-lbl { font-family: "DM Mono", monospace; font-size: 10px; color: var(--muted); }
+.bench-sel { background: var(--surface2); border: 1px solid var(--border2); border-radius: 6px; color: var(--text); font-family: "DM Mono", monospace; font-size: 11px; padding: 5px 9px; outline: none; cursor: pointer; }
+.tail-sl { -webkit-appearance: none; width: 90px; height: 3px; background: var(--border2); border-radius: 2px; outline: none; }
+.tail-sl::-webkit-slider-thumb { -webkit-appearance: none; width: 13px; height: 13px; border-radius: 50%; background: var(--accent); cursor: pointer; }
+.tail-val { font-family: "DM Mono", monospace; font-size: 11px; color: var(--accent); min-width: 18px; }
+
+.chart-wrap { flex: 1; position: relative; padding: 12px; min-height: 0; }
+.q-labels { display: none; }
+
+.legend { padding: 8px 20px; border-top: 1px solid var(--border); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; min-height: 36px; }
+.leg-item { display: flex; align-items: center; gap: 5px; cursor: pointer; transition: opacity 0.2s; }
+.leg-item.hidden { opacity: 0.25; }
+.leg-dot { width: 9px; height: 9px; border-radius: 50%; }
+.leg-name { font-family: "DM Mono", monospace; font-size: 10px; }
+
+/* LOADING */
+.loading { position: fixed; inset: 0; background: rgba(11,12,15,0.88); display: flex; flex-direction: column; align-items: center; justify-content: center; z-index: 200; backdrop-filter: blur(4px); }
+.spinner { width: 36px; height: 36px; border: 3px solid var(--border2); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite; margin-bottom: 14px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.load-txt { font-family: "DM Mono", monospace; font-size: 12px; color: var(--muted); }
+.load-sub { font-family: "DM Mono", monospace; font-size: 10px; color: var(--border2); margin-top: 6px; }
+
+/* TOAST */
+.toast { position: fixed; bottom: 20px; right: 20px; background: #1a0f0f; border: 1px solid var(--red); border-radius: 8px; padding: 10px 16px; font-family: "DM Mono", monospace; font-size: 11px; color: var(--red); z-index: 300; transform: translateY(80px); opacity: 0; transition: all 0.3s; }
+.toast.show { transform: translateY(0); opacity: 1; }
+
+/* DRILL HINT */
+.drill-hint { font-family: "DM Mono", monospace; font-size: 10px; color: var(--muted); padding: 6px 8px; background: rgba(79,124,255,0.05); border-radius: 5px; margin-bottom: 6px; text-align: center; }
+
+@media (max-width: 768px) {
+  .main { grid-template-columns: 1fr; grid-template-rows: 280px 1fr; height: auto; }
+  .sidebar { border-right: none; border-bottom: 1px solid var(--border); }
+  .chart-area { height: 65vh; }
+}
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div><div class="logo">SectorScope</div><div class="header-sub">Sector Rotation · NSE India · EOD</div></div>
+  <div class="status"><div class="dot"></div><span class="status-txt">Auto EOD Data</span></div>
+</div>
+
+<div class="breadcrumb" id="breadcrumb">
+  <span onclick="goHome()">Index</span>
+</div>
+
+<div class="tabs">
+  <div class="tab active" id="tab-index" onclick="setTab('index')">INDEX</div>
+  <div class="tab" id="tab-stock" onclick="setTab('stock')">STOCK</div>
+  <div class="tab" id="tab-etf" onclick="setTab('etf')">ETF</div>
+</div>
+
+<div class="main">
+  <div class="sidebar">
+    <div class="sidebar-head">
+      <input class="search-box" id="searchBox" placeholder="Search..." oninput="filterList()">
+      <div class="zone-filters">
+        <div class="zf all active" onclick="setZoneFilter('all')">ALL</div>
+        <div class="zf leading" onclick="setZoneFilter('leading')">LEAD</div>
+        <div class="zf improving" onclick="setZoneFilter('improving')">IMPR</div>
+        <div class="zf weakening" onclick="setZoneFilter('weakening')">WEAK</div>
+        <div class="zf lagging" onclick="setZoneFilter('lagging')">LAG</div>
+      </div>
+    </div>
+    <div class="sidebar-list" id="sidebarList"></div>
+    <div class="sidebar-foot">
+      <button class="refresh-btn" id="refreshBtn" onclick="loadData()">↻ Refresh Data</button>
+      <div class="last-upd" id="lastUpd">—</div>
+    </div>
+  </div>
+
+  <div class="chart-area">
+    <div class="chart-controls">
+      <div class="chart-title-wrap">
+        <div class="ct" id="chartTitle">Sector Rotation</div>
+        <div class="cs" id="chartSub">Select items from sidebar</div>
+      </div>
+      <div class="ctrl-row">
+        <span class="ctrl-lbl">Benchmark:</span>
+        <select class="bench-sel" id="benchSel" onchange="loadData()">
+          <option value="^NSEI">Nifty 50</option>
+          <option value="^NSEBANK">Nifty Bank</option>
+          <option value="^CNXMIDCAP">Nifty Midcap</option>
+        </select>
+        <span class="ctrl-lbl">Tail:</span>
+        <input type="range" class="tail-sl" id="tailSl" min="2" max="12" value="6" oninput="onTail()">
+        <span class="tail-val" id="tailVal">6w</span>
+      </div>
+    </div>
+
+    <div class="chart-wrap">
+      <div class="q-labels">
+        <div class="q-lbl improving">Improving</div>
+        <div class="q-lbl leading">Leading</div>
+        <div class="q-lbl lagging">Lagging</div>
+        <div class="q-lbl weakening">Weakening</div>
+      </div>
+      <canvas id="rrg"></canvas>
+    </div>
+    <div class="legend" id="legend"></div>
+  </div>
+</div>
+
+<div class="loading" id="loading" style="display:none">
+  <div class="spinner"></div>
+  <div class="load-txt" id="loadTxt">Fetching data...</div>
+  <div class="load-sub" id="loadSub"></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+// ═══════════════════════════════════════════════════════════
+// DATA
+// ═══════════════════════════════════════════════════════════
+const COLORS = [
+  "#4f7cff","#22c55e","#f59e0b","#ef4444","#a78bfa",
+  "#06b6d4","#f97316","#ec4899","#84cc16","#14b8a6",
+  "#fb923c","#818cf8","#34d399","#fbbf24","#f43f5e",
+  "#60a5fa","#4ade80","#facc15","#fb7185","#c084fc",
+  "#38bdf8","#a3e635","#fde68a","#fca5a5","#d8b4fe"
+];
+
+const SECTORS = {
+  "Pharma":    { index: "^CNXPHARMA",  stocks: ["SUNPHARMA.NS","CIPLA.NS","DRREDDY.NS","DIVISLAB.NS","AUROPHARMA.NS","LUPIN.NS","TORNTPHARM.NS","ALKEM.NS","BIOCON.NS","IPCALAB.NS","ABBOTINDIA.NS","GLAXO.NS","PFIZER.NS","SANOFI.NS","NATCOPHARM.NS"], etfs: ["PHARMABEES.NS","PHARMAETF.NS"] },
+  "FMCG":      { index: "^CNXFMCG",    stocks: ["HINDUNILVR.NS","ITC.NS","NESTLEIND.NS","BRITANNIA.NS","DABUR.NS","MARICO.NS","COLPAL.NS","GODREJCP.NS","EMAMILTD.NS","TATACONSUM.NS","RADICO.NS","VBL.NS","MCDOWELL-N.NS","UBL.NS"], etfs: ["FMCGIETF.NS","NETFIT.NS"] },
+  "Bank":      { index: "^NSEBANK",    stocks: ["HDFCBANK.NS","ICICIBANK.NS","SBIN.NS","KOTAKBANK.NS","AXISBANK.NS","INDUSINDBK.NS","BANDHANBNK.NS","FEDERALBNK.NS","IDFCFIRSTB.NS","PNB.NS","BANKBARODA.NS","CANBK.NS","UNIONBANK.NS","MAHABANK.NS"], etfs: ["BANKBEES.NS","ICICIB22.NS","HDFCBANK.NS"] },
+  "IT":        { index: "^CNXIT",      stocks: ["TCS.NS","INFY.NS","HCLTECH.NS","WIPRO.NS","TECHM.NS","LTIM.NS","MPHASIS.NS","COFORGE.NS","PERSISTENT.NS","OFSS.NS","KPIT.NS","TATAELXSI.NS","NIITLTD.NS","MASTEK.NS"], etfs: ["ITBEES.NS","ITETF.NS","NIFTYIT.NS"] },
+  "Auto":      { index: "^CNXAUTO",    stocks: ["MARUTI.NS","TATAMOTORS.NS","M&M.NS","BAJAJ-AUTO.NS","HEROMOTOCO.NS","EICHERMOT.NS","TVSMOTORS.NS","ASHOKLEY.NS","BALKRISIND.NS","MOTHERSON.NS","BOSCHLTD.NS","BHARATFORG.NS","SUNDRMFAST.NS","TIINDIA.NS"], etfs: ["AUTOIETF.NS","NIFTYAUTO.NS"] },
+  "Metal":     { index: "^CNXMETAL",   stocks: ["TATASTEEL.NS","JSWSTEEL.NS","HINDALCO.NS","VEDL.NS","SAIL.NS","NMDC.NS","JINDALSTEL.NS","NATIONALUM.NS","MOIL.NS","HINDCOPPER.NS","APL.NS","RATNAMANI.NS","WELCORP.NS"], etfs: ["METALIETF.NS"] },
+  "Realty":    { index: "^CNXREALTY",  stocks: ["DLF.NS","GODREJPROP.NS","OBEROIRLTY.NS","PHOENIXLTD.NS","BRIGADE.NS","PRESTIGE.NS","SOBHA.NS","MAHLIFE.NS","SUNTECK.NS","KOLTEPATIL.NS","ANANTRAJ.NS","SIGNATURE.NS"], etfs: ["NIFTYREAL.NS"] },
+  "Energy":    { index: "^CNXENERGY",  stocks: ["RELIANCE.NS","ONGC.NS","NTPC.NS","POWERGRID.NS","BPCL.NS","IOC.NS","GAIL.NS","HINDPETRO.NS","TATAPOWER.NS","ADANIPOWER.NS","ADANIGREEN.NS","CESC.NS","TORNTPOWER.NS","GIPCL.NS"], etfs: ["ENERGYETF.NS","NIFTYENRGY.NS"] },
+  "Infra":     { index: "^CNXINFRA",   stocks: ["LT.NS","ULTRACEMCO.NS","GRASIM.NS","AMBUJACEM.NS","ACC.NS","SHREECEM.NS","DALBHARAT.NS","IRB.NS","KNRCON.NS","GPPL.NS","APLAPOLLO.NS","JKCEMENT.NS"], etfs: ["INFRABEES.NS","NIFTYINFRA.NS"] },
+  "PSU Bank":  { index: "^CNXPSUBANK", stocks: ["SBIN.NS","PNB.NS","BANKBARODA.NS","CANBK.NS","UNIONBANK.NS","MAHABANK.NS","INDIANB.NS","BANKINDIA.NS","CENTRALBK.NS","IOB.NS","UCOBANK.NS"], etfs: ["PSUBNKBEES.NS","PSUBANKETF.NS"] },
+  "Media":     { index: "^CNXMEDIA",   stocks: ["ZEEL.NS","SUNTV.NS","NETWORK18.NS","TVTODAY.NS","NAZARA.NS","SAREGAMA.NS","DISHTV.NS","HATHWAY.NS","TIPSINDLTD.NS"], etfs: ["MEDIAETF.NS"] },
+  "Consumer":  { index: "^CNXCONSUMER",stocks: ["TITAN.NS","VGUARD.NS","HAVELLS.NS","CROMPTON.NS","VOLTAS.NS","BLUESTAR.NS","WHIRLPOOL.NS","SYMPHONY.NS","BATAINDIA.NS","RELAXO.NS","PAGEIND.NS","ABFRL.NS"], etfs: ["CONSIETF.NS"] },
+};
+
+const INDEX_ITEMS = Object.entries(SECTORS).map(([name, d]) => ({ name, symbol: d.index }));
+
+// ═══════════════════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════════════════
+let currentTab = "index";
+let currentSector = null; // null = index level
+let selectedSymbols = new Set();
+let hiddenSymbols = new Set();
+let zoneFilter = "all";
+let tailWeeks = 6;
+let allData = {};
+let chart = null;
+let itemZones = {}; // symbol -> zone
+
+// ═══════════════════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════════════════
+window.onload = () => {
+  // Select first 6 index sectors by default
+  INDEX_ITEMS.slice(0, 6).forEach(i => selectedSymbols.add(i.symbol));
+  renderSidebar();
+  loadData();
+};
+
+// ═══════════════════════════════════════════════════════════
+// TAB & NAV
+// ═══════════════════════════════════════════════════════════
+function setTab(tab) {
+  currentTab = tab;
+  currentSector = null;
+  selectedSymbols.clear();
+  hiddenSymbols.clear();
+  allData = {};
+  zoneFilter = "all";
+  updateZoneFilterUI();
+
+  document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+  document.getElementById("tab-" + tab).classList.add("active");
+
+  // Default selections
+  if (tab === "index") {
+    INDEX_ITEMS.slice(0, 6).forEach(i => selectedSymbols.add(i.symbol));
+  } else if (tab === "stock") {
+    const allStocks = Object.values(SECTORS).flatMap(s => s.stocks);
+    allStocks.slice(0, 8).forEach(s => selectedSymbols.add(s));
+  } else {
+    const allEtfs = Object.values(SECTORS).flatMap(s => s.etfs);
+    allEtfs.slice(0, 6).forEach(s => selectedSymbols.add(s));
+  }
+
+  updateBreadcrumb();
+  renderSidebar();
+  loadData();
+}
+
+function drillIntoSector(sectorName) {
+  currentSector = sectorName;
+  selectedSymbols.clear();
+  hiddenSymbols.clear();
+  allData = {};
+
+  const data = SECTORS[sectorName];
+  const items = currentTab === "etf" ? data.etfs : data.stocks;
+  items.slice(0, 8).forEach(s => selectedSymbols.add(s));
+
+  updateBreadcrumb();
+  renderSidebar();
+  loadData();
+}
+
+function goHome() {
+  if (currentSector) {
+    currentSector = null;
+    selectedSymbols.clear();
+    hiddenSymbols.clear();
+    allData = {};
+    if (currentTab === "index") {
+      INDEX_ITEMS.slice(0, 6).forEach(i => selectedSymbols.add(i.symbol));
+    }
+    updateBreadcrumb();
+    renderSidebar();
+    loadData();
+  }
+}
+
+function updateBreadcrumb() {
+  const bc = document.getElementById("breadcrumb");
+  if (currentTab === "index" && !currentSector) {
+    bc.innerHTML = "<span>Index</span>";
+  } else if (currentTab === "stock" && !currentSector) {
+    bc.innerHTML = "<span onclick=\"goHome()\">Index</span><span class=\"bc-sep\"> › </span>All Stocks";
+  } else if (currentTab === "stock" && currentSector) {
+    bc.innerHTML = "<span onclick=\"goHome()\">Index</span><span class=\"bc-sep\"> › </span>Stock<span class=\"bc-sep\"> › </span>" + currentSector;
+  } else if (currentTab === "etf" && !currentSector) {
+    bc.innerHTML = "<span onclick=\"goHome()\">Index</span><span class=\"bc-sep\"> › </span>All ETFs";
+  } else if (currentTab === "etf" && currentSector) {
+    bc.innerHTML = "<span onclick=\"goHome()\">Index</span><span class=\"bc-sep\"> › </span>ETF<span class=\"bc-sep\"> › </span>" + currentSector;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════
+// SIDEBAR
+// ═══════════════════════════════════════════════════════════
+function getCurrentItems() {
+  if (currentTab === "index") {
+    return INDEX_ITEMS;
+  } else if (currentTab === "stock") {
+    if (currentSector) return SECTORS[currentSector].stocks.map(s => ({ symbol: s, name: s.replace(".NS","") }));
+    return Object.entries(SECTORS).flatMap(([sec, d]) => d.stocks.map(s => ({ symbol: s, name: s.replace(".NS",""), sector: sec })));
+  } else {
+    if (currentSector) return SECTORS[currentSector].etfs.map(s => ({ symbol: s, name: s.replace(".NS","") }));
+    return Object.entries(SECTORS).flatMap(([sec, d]) => d.etfs.map(s => ({ symbol: s, name: s.replace(".NS",""), sector: sec })));
+  }
+}
+
+function renderSidebar() {
+  const list = document.getElementById("sidebarList");
+  list.innerHTML = "";
+
+  const items = getCurrentItems();
+  const q = document.getElementById("searchBox").value.toLowerCase();
+
+  // Drill hint for index tab at sector level
+  if (currentTab === "index" && !currentSector) {
+    const hint = document.createElement("div");
+    hint.className = "drill-hint";
+    hint.textContent = "Click sector name → drill into stocks/ETFs";
+    list.appendChild(hint);
+  }
+
+  let count = 0;
+  items.forEach((item, idx) => {
+    const zone = itemZones[item.symbol] || null;
+    if (zoneFilter !== "all" && zone && zone !== zoneFilter) return;
+    if (q && !item.name.toLowerCase().includes(q) && !(item.sector||"").toLowerCase().includes(q)) return;
+
+    const div = document.createElement("div");
+    div.className = "item" + (selectedSymbols.has(item.symbol) ? " selected" : "");
+
+    const color = COLORS[idx % COLORS.length];
+    const zoneBadge = zone ? `<div class="item-badge b-${zone}">${zone.slice(0,4).toUpperCase()}</div>` : "";
+    const arrow = (currentTab === "index") ? `<span class="item-arrow" title="Drill into sector stocks">›</span>` : "";
+
+    div.innerHTML = `
+      <div class="item-dot" style="background:${color}"></div>
+      <div class="item-name">${item.name}</div>
+      ${zoneBadge}
+      ${arrow}
+    `;
+
+    div.onclick = (e) => {
+      // If clicked the arrow or sector name in index tab — drill
+      if (currentTab === "index" && !currentSector) {
+        // Sector name click = drill
+        if (e.target.classList.contains("item-arrow") || e.target.classList.contains("item-name")) {
+          const secName = item.name;
+          if (SECTORS[secName]) { drillIntoSector(secName); return; }
+        }
+      }
+      toggleSymbol(item.symbol);
+    };
+
+    list.appendChild(div);
+    count++;
+  });
+
+  if (count === 0) {
+    const empty = document.createElement("div");
+    empty.style.cssText = "text-align:center;padding:20px;font-family:DM Mono,monospace;font-size:11px;color:var(--muted)";
+    empty.textContent = "No items found";
+    list.appendChild(empty);
+  }
+}
+
+function toggleSymbol(sym) {
+  if (selectedSymbols.has(sym)) selectedSymbols.delete(sym);
+  else selectedSymbols.add(sym);
+  renderSidebar();
+  renderChart();
+}
+
+function filterList() { renderSidebar(); }
+
+function setZoneFilter(zone) {
+  zoneFilter = zone;
+  updateZoneFilterUI();
+  renderSidebar();
+}
+
+function updateZoneFilterUI() {
+  document.querySelectorAll(".zf").forEach(el => {
+    el.classList.toggle("active", el.classList.contains(zoneFilter) || (zoneFilter === "all" && el.classList.contains("all")));
+  });
+}
+
+// ═══════════════════════════════════════════════════════════
+// DATA FETCH
+// ═══════════════════════════════════════════════════════════
+async function loadData() {
+  const bench = document.getElementById("benchSel").value;
+  const items = getCurrentItems();
+  const symbols = [...new Set([bench, ...items.map(i => i.symbol)])];
+
+  showLoad(true, `Fetching ${symbols.length} symbols...`);
+  document.getElementById("refreshBtn").disabled = true;
+
+  const BATCH = 8;
+  for (let i = 0; i < symbols.length; i += BATCH) {
+    const batch = symbols.slice(i, i + BATCH);
+    document.getElementById("loadSub").textContent = `${Math.min(i+BATCH, symbols.length)} / ${symbols.length}`;
+    await Promise.allSettled(batch.map(async s => {
+      if (!allData[s]) {
+        const d = await fetchYahoo(s);
+        if (d) allData[s] = d;
+      }
+    }));
+  }
+
+  const now = new Date();
+  document.getElementById("lastUpd").textContent = `${now.toLocaleDateString("en-IN")} ${now.toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit"})}`;
+  document.getElementById("chartSub").textContent = `Tail: ${tailWeeks}w · EOD · Benchmark: Nifty 50`;
+
+  renderChart();
+  renderSidebar();
+  showLoad(false);
+  document.getElementById("refreshBtn").disabled = false;
+}
+
+async function fetchYahoo(symbol) {
+  const weeks = tailWeeks + 6;
+  const end = Math.floor(Date.now() / 1000);
+  const start = end - weeks * 7 * 24 * 3600;
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=1wk&period1=${start}&period2=${end}`;
+  const proxies = [
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+    `https://corsproxy.io/?${encodeURIComponent(url)}`,
+  ];
+  for (const p of proxies) {
+    try {
+      const r = await fetch(p, { signal: AbortSignal.timeout(7000) });
+      if (!r.ok) continue;
+      const j = await r.json();
+      const c = j?.chart?.result?.[0]?.indicators?.quote?.[0]?.close;
+      if (c && c.length > 3) return c.filter(x => x != null);
+    } catch { continue; }
+  }
+  return null;
+}
+
+// ═══════════════════════════════════════════════════════════
+// RRG MATH
+// ═══════════════════════════════════════════════════════════
+function sma(arr, p) {
+  return arr.map((_, i) => i < p-1 ? null : arr.slice(i-p+1, i+1).reduce((a,b)=>a+b,0)/p);
+}
+function calcPoints(prices, bench) {
+  const len = Math.min(prices.length, bench.length);
+  const rs = prices.slice(-len).map((v,i) => (v / bench.slice(-len)[i]) * 100);
+  const ratio = sma(rs, 10).map((s,i) => s == null ? null : (rs[i]/s)*100);
+  const clean = ratio.filter(v => v != null);
+  const mom = sma(clean, 10).map((s,i) => s == null ? null : (clean[i]/s)*100);
+  const pts = [];
+  const t = Math.min(tailWeeks, clean.length, mom.filter(v=>v!=null).length);
+  const cleanMom = mom.filter(v => v != null);
+  const cleanRatio = clean.slice(-cleanMom.length);
+  for (let i = cleanRatio.length - t; i < cleanRatio.length; i++) {
+    if (cleanRatio[i] != null && cleanMom[i] != null) pts.push({ x: cleanRatio[i], y: cleanMom[i] });
+  }
+  return pts;
+}
+function getZone(x, y) {
+  if (x >= 100 && y >= 100) return "leading";
+  if (x >= 100 && y < 100)  return "weakening";
+  if (x < 100  && y < 100)  return "lagging";
+  return "improving";
+}
+
+// ═══════════════════════════════════════════════════════════
+// CHART
+// ═══════════════════════════════════════════════════════════
+function renderChart() {
+  const bench = document.getElementById("benchSel").value;
+  const benchData = allData[bench];
+  if (!benchData) return;
+
+  const items = getCurrentItems();
+  const datasets = [];
+  const legendItems = [];
+  itemZones = {};
+
+  items.forEach((item, idx) => {
+    if (!selectedSymbols.has(item.symbol)) return;
+    const data = allData[item.symbol];
+    if (!data) return;
+    const pts = calcPoints(data, benchData);
+    if (pts.length === 0) return;
+
+    const color = COLORS[idx % COLORS.length];
+    const cur = pts[pts.length - 1];
+    const zone = getZone(cur.x, cur.y);
+    itemZones[item.symbol] = zone;
+
+    // Tail
+    if (pts.length > 1) {
+      datasets.push({
+        label: item.name + "__tail",
+        data: pts.slice(0, -1),
+        borderColor: color + "55",
+        backgroundColor: "transparent",
+        borderWidth: 1.5,
+        pointRadius: 2,
+        pointBackgroundColor: color + "44",
+        showLine: true,
+        tension: 0.3,
+        order: 2,
+      });
+    }
+
+    // Current dot
+    datasets.push({
+      label: item.name,
+      data: [cur],
+      borderColor: color,
+      backgroundColor: color,
+      pointRadius: 9,
+      pointHoverRadius: 12,
+      showLine: false,
+      order: 1,
+    });
+
+    legendItems.push({ symbol: item.symbol, name: item.name, color, zone });
+  });
+
+  // Legend
+  document.getElementById("legend").innerHTML = legendItems.map(l =>
+    `<div class="leg-item ${hiddenSymbols.has(l.symbol)?"hidden":""}" onclick="toggleHidden('${l.symbol}')">
+      <div class="leg-dot" style="background:${l.color}"></div>
+      <span class="leg-name">${l.name}</span>
+    </div>`
+  ).join("");
+
+  document.getElementById("chartTitle").textContent =
+    currentSector ? `${currentSector} — ${currentTab === "etf" ? "ETF" : "Stock"} Rotation` : "Sector Rotation";
+
+  const ctx = document.getElementById("rrg").getContext("2d");
+  if (chart) chart.destroy();
+
+  chart = new Chart(ctx, {
+    type: "scatter",
+    data: { datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      animation: { duration: 300 },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          filter: i => !i.dataset.label.endsWith("__tail"),
+          callbacks: {
+            label: c => `${c.dataset.label}: (${c.parsed.x.toFixed(2)}, ${c.parsed.y.toFixed(2)})`
+          },
+          backgroundColor: "#1a1c24", borderColor: "#2e3140", borderWidth: 1,
+          titleColor: "#e8eaf0", bodyColor: "#6b7080",
+          titleFont: { family:"Syne", weight:"700" },
+          bodyFont: { family:"DM Mono", size:11 },
+          padding: 10, cornerRadius: 8,
+        }
+      },
+      scales: {
+        x: { title:{display:true,text:"JdK RS-Ratio",color:"#6b7080",font:{family:"DM Mono",size:11}}, grid:{color:"#252830"}, ticks:{color:"#6b7080",font:{family:"DM Mono",size:10}}, border:{color:"#252830"} },
+        y: { title:{display:true,text:"JdK RS-Momentum",color:"#6b7080",font:{family:"DM Mono",size:11}}, grid:{color:"#252830"}, ticks:{color:"#6b7080",font:{family:"DM Mono",size:10}}, border:{color:"#252830"} }
+      }
+    },
+    plugins: [{
+      id: "quads",
+      beforeDraw(ch) {
+        const { ctx, chartArea:{left,right,top,bottom}, scales:{x,y} } = ch;
+        const cx = x.getPixelForValue(100), cy = y.getPixelForValue(100);
+        const fills = [
+          ["rgba(22,197,94,0.06)", cx, top, right-cx, cy-top],
+          ["rgba(234,179,8,0.06)", cx, cy, right-cx, bottom-cy],
+          ["rgba(239,68,68,0.06)", left, cy, cx-left, bottom-cy],
+          ["rgba(79,124,255,0.06)", left, top, cx-left, cy-top],
+        ];
+        fills.forEach(([c,...r]) => { ctx.fillStyle=c; ctx.fillRect(...r); });
+        ctx.strokeStyle="#2e3140"; ctx.lineWidth=1; ctx.setLineDash([4,4]);
+        ctx.beginPath();
+        ctx.moveTo(cx,top); ctx.lineTo(cx,bottom);
+        ctx.moveTo(left,cy); ctx.lineTo(right,cy);
+        ctx.stroke(); ctx.setLineDash([]);
+        // Quadrant labels
+        ctx.font = "bold 11px Syne, sans-serif";
+        ctx.letterSpacing = "1px";
+        const pad = 14;
+        ctx.fillStyle = "rgba(34,197,94,0.6)";   ctx.textAlign="right";  ctx.fillText("LEADING",   right-pad, top+22);
+        ctx.fillStyle = "rgba(234,179,8,0.6)";   ctx.textAlign="right";  ctx.fillText("WEAKENING", right-pad, bottom-10);
+        ctx.fillStyle = "rgba(239,68,68,0.6)";   ctx.textAlign="left";   ctx.fillText("LAGGING",   left+pad,  bottom-10);
+        ctx.fillStyle = "rgba(79,124,255,0.6)";  ctx.textAlign="left";   ctx.fillText("IMPROVING", left+pad,  top+22);
+      }
+    }]
+  });
+
+  // Update zone badges in sidebar after calc
+  renderSidebar();
+}
+
+function toggleHidden(sym) {
+  hiddenSymbols.has(sym) ? hiddenSymbols.delete(sym) : hiddenSymbols.add(sym);
+  renderChart();
+}
+
+function onTail() {
+  tailWeeks = parseInt(document.getElementById("tailSl").value);
+  document.getElementById("tailVal").textContent = tailWeeks + "w";
+  renderChart();
+}
+
+function showLoad(show, txt="") {
+  document.getElementById("loading").style.display = show ? "flex" : "none";
+  if (txt) document.getElementById("loadTxt").textContent = txt;
+}
+</script>
+</body>
+</html>
